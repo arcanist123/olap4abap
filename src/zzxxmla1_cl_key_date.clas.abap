@@ -13,7 +13,8 @@
 "! (ZZXXMLA1_CL_SCHEMA=>set_key_date), as BW's queries take one (today unless given). An XMLA request names it as the
 "! property KeyDate (Discover or Execute Properties), else the endpoint's URL as the parameter keyDate
 "! (/zzxxmla1?keyDate=2024-06-15), else it is today. YYYY-MM-DD or YYYYMMDD; another value is a fault of the request.
-"! The views' time-dependent attributes and texts stay at 9999-12-31 (ZZXXMLA1_CL_BW_VIEW_GEN, generated views).
+"! The characteristics' time-dependent attributes and texts follow it through the time slices views
+"! (ZZXXMLA1_CL_BW_VIEW_GEN=>slices_source).
 CLASS zzxxmla1_cl_key_date DEFINITION
   PUBLIC
   FINAL
@@ -31,6 +32,13 @@ CLASS zzxxmla1_cl_key_date DEFINITION
       RETURNING VALUE(result) TYPE d
       RAISING   cx_abap_datfm.
 
+    "! The key date queries are served at (set by ZZXXMLA1_CL_SCHEMA=>set_key_date): BW's hierarchies, the
+    "! time-dependent attributes and texts of the characteristics' views (ZZXXMLA1_CL_MODEL=>dim_source).
+    CLASS-METHODS served
+      RETURNING VALUE(result) TYPE d.
+    CLASS-METHODS set_served
+      IMPORTING key_date TYPE d.
+
     "! A date given as YYYY-MM-DD or YYYYMMDD, blanks ignored; initial for an empty value.
     CLASS-METHODS parse
       IMPORTING value         TYPE csequence
@@ -39,6 +47,7 @@ CLASS zzxxmla1_cl_key_date DEFINITION
 
   PROTECTED SECTION.
   PRIVATE SECTION.
+    CLASS-DATA served_date TYPE d VALUE '99991231'.
 ENDCLASS.
 
 
@@ -53,6 +62,14 @@ CLASS zzxxmla1_cl_key_date IMPLEMENTATION.
     IF result IS INITIAL.
       result = sy-datum.
     ENDIF.
+  ENDMETHOD.
+
+  METHOD served.
+    result = served_date.
+  ENDMETHOD.
+
+  METHOD set_served.
+    served_date = key_date.
   ENDMETHOD.
 
   METHOD parse.

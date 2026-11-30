@@ -130,7 +130,7 @@ Read before designing anything:
   characteristic) carry the EN texts (every text field its own column, `TXTMD`, `TXTLG`, `TXTSH`, an attribute's
   `<ATTR>_TXTMD`, ... and its preferred `<ATTR>_TXT`, blank where BW has none), the key as name (`KEY_NAME`, `''` for
   SID 0, of a NUMC, DATS or TIMS key) and as caption (`KEY_CAPTION`, `#` for SID 0) and the time-dependent attributes
-  at 9999-12-31, and every column as BW holds it,
+  at 9999-12-31 (with a view of all time slices next to it, `ZZXXMLA1W`, read at another key date: `docs/sap-ase.md`, Key date), and every column as BW holds it,
   NUMC with its zeros, each NUMC column followed by its number `COLUMN_INT`: the proposal names BW's values (`0042`,
   String), FoodMart's schemas name the numbers (`docs/mvp-scope.md`, NUMC decision; "As numbers" left the UI). A
   compounded characteristic (`0FISCPER` with `0FISCVARNT`) is named and ordered by `COMPOUND_KEY` of its view

@@ -102,9 +102,16 @@ and `ZZXXMLA1_CL_XMLA_HANDLER` sets it (`ZZXXMLA1_CL_SCHEMA=>set_key_date`) befo
 its slice valid at the key date, and a hierarchy without such a slice is not in the schema, as `bw/check` serves them.
 The Discover cache keys its answers by the key date too.
 
-Not yet at the key date: the time-dependent attributes and the texts in the generated characteristic views
-(`ZZXXMLA1_CL_BW_VIEW_GEN`), which stay at 9999-12-31 (CDS views with the date in their join). On ASE no schema names
-a BW hierarchy (above), so there the key date changes no answer yet.
+The time-dependent attributes and texts of the characteristics follow the key date too. A characteristic view has
+them at 9999-12-31 (its joins name the date); `ZZXXMLA1_CL_BW_VIEW_GEN` generates next to such a view a view of all
+time slices (`ZZXXMLA1W`, the same digits as the view's `ZZXXMLA1V`; `slices_layout`): the same columns, each
+time-dependent table joined without date, its validity as `VF_<alias>` and `VT_<alias>`. At another key date
+`ZZXXMLA1_CL_MODEL=>dim_source` reads the rows of that view valid at the date (`slices_source`, a table without row,
+validity NULL, counts as valid) wherever a query reads the dimension's table: members, the facts' joins, drill-through.
+A view generated before this has no such view and stays at 9999-12-31 until it is generated again (accept). BW holds a
+time-dependent table's slices without gaps, so a value has one row at every date. Checked on `0D_NW_C01`
+(`0D_NW_PROD`'s product group changes on 2013-01-01): the net value per product group at 2012-06-15 and 2024-06-15
+equals BW's own reader at those dates. The BW hierarchies' leaf captions still come from the view itself.
 
 ## Installing on NetWeaver 7.52
 

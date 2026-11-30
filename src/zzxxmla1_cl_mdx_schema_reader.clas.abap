@@ -1682,7 +1682,11 @@ CLASS zzxxmla1_cl_mdx_schema_reader IMPLEMENTATION.
     DATA(dim) = dimensions[ dimension + 1 ].
     IF segment-quoting <> zzxxmla1_cl_mdx_node=>c_quoting-key.
       LOOP AT dim-hierarchies INTO DATA(hier_id).
-        IF equal_name( name1 = hierarchies[ hier_id + 1 ]-name name2 = segment-name ) = abap_true.
+        " SSAS naming names [Dimension].[Hierarchy] the hierarchy the reference names Dimension.Hierarchy
+        IF equal_name( name1 = hierarchies[ hier_id + 1 ]-name name2 = segment-name ) = abap_true
+           OR ( zzxxmla1_cl_naming=>ssas( ) = abap_true
+                AND equal_name( name1 = hierarchies[ hier_id + 1 ]-name
+                                name2 = |{ dim-name }.{ segment-name }| ) = abap_true ).
           result = VALUE #( kind = c_element-hierarchy id = hier_id ).
           EXIT.
         ENDIF.

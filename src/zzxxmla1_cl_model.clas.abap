@@ -116,6 +116,13 @@ CLASS zzxxmla1_cl_model DEFINITION
     "! The members of a BW hierarchy are the copy's, as a level hierarchy (ZZXXMLA1_CL_BW_HIERARCHY_COPY=>levels_sql):
     "! a row per member with its path's columns, the levels below it NULL, so a read of a level asks for its column
     "! not NULL (bw_level_condition).
+    "! The dimension's table as a query reads it: at a key date other than 9999-12-31 the rows of the time slices
+    "! view valid at that date (a derived table, without alias; ZZXXMLA1_CL_BW_VIEW_GEN=>slices_source), else the
+    "! table itself; derived reports which one.
+    CLASS-METHODS dim_source
+      IMPORTING hierarchy     TYPE ty_hierarchy
+      EXPORTING derived       TYPE abap_bool
+      RETURNING VALUE(result) TYPE string.
     CLASS-METHODS member_table
       IMPORTING hierarchy     TYPE ty_hierarchy
       RETURNING VALUE(result) TYPE string.
@@ -380,12 +387,25 @@ CLASS zzxxmla1_cl_model IMPLEMENTATION.
     key_types( CHANGING hierarchies = result ).
   ENDMETHOD.
 
+  METHOD dim_source.
+    result = zzxxmla1_cl_bw_view_gen=>slices_source( table    = hierarchy-dim_table
+                                                     key_date = zzxxmla1_cl_key_date=>served( ) ).
+    derived = xsdbool( result IS NOT INITIAL ).
+    IF derived = abap_false.
+      result = zzxxmla1_cl_sql=>quote( hierarchy-dim_table ).
+    ENDIF.
+  ENDMETHOD.
+
   METHOD member_table.
     IF hierarchy-bw_hierarchy IS NOT INITIAL.
       result = |{ bw_levels( hierarchy ) } AS bw|.
       RETURN.
     ENDIF.
-    result = zzxxmla1_cl_sql=>quote( hierarchy-dim_table ).
+    DATA derived TYPE abap_bool.
+    result = dim_source( EXPORTING hierarchy = hierarchy IMPORTING derived = derived ).
+    IF derived = abap_true.
+      result = |{ result } AS kd|.
+    ENDIF.
     IF hierarchy-members_with_facts = abap_true.
       " a standard InfoCube's flat facts view (BW on SAP ASE) joins every dimension: its SIDs come from the
       " characteristic's dimension table instead (ZZXXMLA1_CL_BW_CLASSIC_CUBE=>sid_source)
@@ -402,7 +422,7 @@ CLASS zzxxmla1_cl_model IMPLEMENTATION.
 
   METHOD fact_join_table.
     IF hierarchy-bw_hierarchy IS INITIAL.
-      result = zzxxmla1_cl_sql=>quote( hierarchy-dim_table ).
+      result = dim_source( hierarchy ).
       RETURN.
     ENDIF.
     IF level_no < 1 OR level_no > lines( hierarchy-levels ).
@@ -474,7 +494,7 @@ CLASS zzxxmla1_cl_model IMPLEMENTATION.
       RETURN.
     ENDIF.
     column = |v.{ zzxxmla1_cl_sql=>quote( hierarchy-key_column ) }|.
-    join = | INNER JOIN { zzxxmla1_cl_sql=>quote( hierarchy-dim_table ) } v | &&
+    join = | INNER JOIN { dim_source( hierarchy ) } v | &&
            |ON v.{ zzxxmla1_cl_sql=>quote( zzxxmla1_cl_schema=>c_sid_column ) } = c."SID"|.
   ENDMETHOD.
 

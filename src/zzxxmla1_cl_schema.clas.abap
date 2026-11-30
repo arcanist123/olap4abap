@@ -414,6 +414,8 @@ CLASS zzxxmla1_cl_schema IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD set_key_date.
+    " the attributes and texts of the views follow it too (ZZXXMLA1_CL_MODEL=>dim_source)
+    zzxxmla1_cl_key_date=>set_served( key_date ).
     IF served_key_date = key_date.
       RETURN.
     ENDIF.
