@@ -98,7 +98,7 @@ CLASS zzxxmla1_cl_model DEFINITION
     CONSTANTS c_separator TYPE c LENGTH 1 VALUE cl_abap_char_utilities=>horizontal_tab.
 
     "! MDX unique name of a hierarchy: [Dimension] for the hierarchy named like the dimension, [Dimension.Hierarchy]
-    "! for the others.
+    "! for the others; with SSAS naming (ZZXXMLA1_CL_NAMING) [Dimension].[Hierarchy] for all but [Measures].
     CLASS-METHODS hierarchy_unique_name
       IMPORTING dim_name      TYPE clike
                 hier_name     TYPE clike
@@ -116,6 +116,13 @@ CLASS zzxxmla1_cl_model DEFINITION
     "! The members of a BW hierarchy are the copy's, as a level hierarchy (ZZXXMLA1_CL_BW_HIERARCHY_COPY=>levels_sql):
     "! a row per member with its path's columns, the levels below it NULL, so a read of a level asks for its column
     "! not NULL (bw_level_condition).
+    "! The dimension's table as a query reads it: at a key date other than 9999-12-31 the rows of the time slices
+    "! view valid at that date (a derived table, without alias; ZZXXMLA1_CL_BW_VIEW_GEN=>slices_source), else the
+    "! table itself; derived reports which one.
+    CLASS-METHODS dim_source
+      IMPORTING hierarchy     TYPE ty_hierarchy
+      EXPORTING derived       TYPE abap_bool
+      RETURNING VALUE(result) TYPE string.
     CLASS-METHODS member_table
       IMPORTING hierarchy     TYPE ty_hierarchy
       RETURNING VALUE(result) TYPE string.
@@ -344,6 +351,11 @@ ENDCLASS.
 CLASS zzxxmla1_cl_model IMPLEMENTATION.
 
   METHOD hierarchy_unique_name.
+    " SSAS naming (ZZXXMLA1_CL_NAMING): [Dimension].[Hierarchy] for every hierarchy but the measures
+    IF zzxxmla1_cl_naming=>ssas( ) = abap_true AND to_upper( dim_name ) <> `MEASURES`.
+      result = |[{ dim_name }].[{ hier_name }]|.
+      RETURN.
+    ENDIF.
     result = COND #( WHEN hier_name = dim_name THEN |[{ dim_name }]| ELSE |[{ dim_name }.{ hier_name }]| ).
   ENDMETHOD.
 
@@ -375,22 +387,42 @@ CLASS zzxxmla1_cl_model IMPLEMENTATION.
     key_types( CHANGING hierarchies = result ).
   ENDMETHOD.
 
+  METHOD dim_source.
+    result = zzxxmla1_cl_bw_view_gen=>slices_source( table    = hierarchy-dim_table
+                                                     key_date = zzxxmla1_cl_key_date=>served( ) ).
+    derived = xsdbool( result IS NOT INITIAL ).
+    IF derived = abap_false.
+      result = zzxxmla1_cl_sql=>quote( hierarchy-dim_table ).
+    ENDIF.
+  ENDMETHOD.
+
   METHOD member_table.
     IF hierarchy-bw_hierarchy IS NOT INITIAL.
       result = |{ bw_levels( hierarchy ) } AS bw|.
       RETURN.
     ENDIF.
-    result = zzxxmla1_cl_sql=>quote( hierarchy-dim_table ).
+    DATA derived TYPE abap_bool.
+    result = dim_source( EXPORTING hierarchy = hierarchy IMPORTING derived = derived ).
+    IF derived = abap_true.
+      result = |{ result } AS kd|.
+    ENDIF.
     IF hierarchy-members_with_facts = abap_true.
+      " a standard InfoCube's flat facts view (BW on SAP ASE) joins every dimension: its SIDs come from the
+      " characteristic's dimension table instead (ZZXXMLA1_CL_BW_CLASSIC_CUBE=>sid_source)
+      DATA(sids) = zzxxmla1_cl_bw_classic_cube=>sid_source( view       = hierarchy-fact_table
+                                                            sid_column = hierarchy-fk_column ).
+      IF sids IS INITIAL.
+        sids = |SELECT { zzxxmla1_cl_sql=>quote( hierarchy-fk_column ) } | &&
+               |FROM { zzxxmla1_cl_sql=>quote( hierarchy-fact_table ) }|.
+      ENDIF.
       result = |( SELECT * FROM { result } WHERE { zzxxmla1_cl_sql=>quote( hierarchy-key_column ) } IN | &&
-               |( SELECT { zzxxmla1_cl_sql=>quote( hierarchy-fk_column ) } | &&
-               |FROM { zzxxmla1_cl_sql=>quote( hierarchy-fact_table ) } ) ) AS mf|.
+               |( { sids } ) ) AS mf|.
     ENDIF.
   ENDMETHOD.
 
   METHOD fact_join_table.
     IF hierarchy-bw_hierarchy IS INITIAL.
-      result = zzxxmla1_cl_sql=>quote( hierarchy-dim_table ).
+      result = dim_source( hierarchy ).
       RETURN.
     ENDIF.
     IF level_no < 1 OR level_no > lines( hierarchy-levels ).
@@ -462,7 +494,7 @@ CLASS zzxxmla1_cl_model IMPLEMENTATION.
       RETURN.
     ENDIF.
     column = |v.{ zzxxmla1_cl_sql=>quote( hierarchy-key_column ) }|.
-    join = | INNER JOIN { zzxxmla1_cl_sql=>quote( hierarchy-dim_table ) } v | &&
+    join = | INNER JOIN { dim_source( hierarchy ) } v | &&
            |ON v.{ zzxxmla1_cl_sql=>quote( zzxxmla1_cl_schema=>c_sid_column ) } = c."SID"|.
   ENDMETHOD.
 
@@ -592,7 +624,7 @@ CLASS zzxxmla1_cl_model IMPLEMENTATION.
                         THEN | WHERE { concat_lines_of( table = conditions sep = ` AND ` ) }| ) &&
                 | ORDER BY { concat_lines_of( table = order_by sep = |{ direction }, | ) }{ direction }|.
     IF limit > 0.
-      sql = |{ sql } LIMIT { limit }| && COND #( WHEN offset > 0 THEN | OFFSET { offset }| ).
+      sql = sql && zzxxmla1_cl_sql=>limit( limit = limit offset = offset ).
     ENDIF.
     result = members_of_rows( hierarchy = down rows = zzxxmla1_cl_sql=>query( sql = sql columns = lines( columns ) ) ).
     " the members of the levels above come with the rows: the ancestors, once each
@@ -693,7 +725,7 @@ CLASS zzxxmla1_cl_model IMPLEMENTATION.
   METHOD key_order_condition.
     IF key IS INITIAL.
       " NULL (or empty) comes first: nothing before it, every other key after it
-      result = COND #( WHEN operator = `<` THEN `1 = 0` ELSE |COALESCE( TO_NVARCHAR( { column } ), '' ) <> ''| ).
+      result = COND #( WHEN operator = `<` THEN `1 = 0` ELSE |COALESCE( { zzxxmla1_cl_sql=>to_string( column ) }, '' ) <> ''| ).
     ELSEIF operator = `<`.
       result = |( { column } < { zzxxmla1_cl_sql=>literal( key ) } OR { column } IS NULL )|.
     ELSE.
@@ -947,10 +979,7 @@ CLASS zzxxmla1_cl_model IMPLEMENTATION.
     ENDIF.
     DATA(names) = concat_lines_of( table = VALUE string_table( FOR t IN tables ( zzxxmla1_cl_sql=>literal( t ) ) )
                                    sep   = `, ` ).
-    DATA(sql) = |SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE_NAME FROM SYS.TABLE_COLUMNS | &&
-                |WHERE SCHEMA_NAME = CURRENT_SCHEMA AND TABLE_NAME IN ( { names } ) UNION ALL | &&
-                |SELECT VIEW_NAME, COLUMN_NAME, DATA_TYPE_NAME FROM SYS.VIEW_COLUMNS | &&
-                |WHERE SCHEMA_NAME = CURRENT_SCHEMA AND VIEW_NAME IN ( { names } )|.
+    DATA(sql) = zzxxmla1_cl_sql=>columns_sql( names ).
     LOOP AT zzxxmla1_cl_sql=>query( sql = sql columns = 3 ) INTO DATA(row).
       INSERT VALUE #( table = row[ 1 ] column = row[ 2 ] data_type = row[ 3 ] ) INTO TABLE columns.
     ENDLOOP.
