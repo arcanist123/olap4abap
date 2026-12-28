@@ -346,7 +346,8 @@ Decided with the user 2026-10-24, after an evaluation of the user's proposal: st
    region: OR over authorisations of AND over characteristics of a selection: key ranges from `RSECVAL_STRING` (`EQ`,
    `BT`, `CP`, `*`), the aggregation flag `:`, `#`, and per hierarchy line the values of the node in the slice of its
    name and version valid at the key date (`RSHIEDIR`, `/BIC/H<char>`, intervals `/BIC/J<char>`) by node type and level.
-   An applying authorisation with a `$` value makes the region not authorised (variables are not supported).
+   An applying authorisation with a `$` value makes the region not authorised (variables are not supported), if the
+   `$` is on something the provider has (`mvp-scope.md`, Authorisation decision, narrowed 2026-12-28).
    `check( user, key_date, selection )` answers allowed, no authorisation or fault for a query's selection (per
    characteristic the values it shows or filters, or aggregated).
    Built 2026-10-24: `ZZXXMLA1_CL_BW_AUTH=>read( user, provider, key_date )` (the provider's characteristics from

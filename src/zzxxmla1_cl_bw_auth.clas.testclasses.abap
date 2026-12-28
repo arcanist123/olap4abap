@@ -42,6 +42,12 @@ CLASS ltc_bw_auth DEFINITION FINAL FOR TESTING RISK LEVEL HARMLESS DURATION SHOR
     METHODS two_characteristics FOR TESTING.
     METHODS crossing FOR TESTING.
     METHODS variable FOR TESTING.
+    "! a variable as the upper limit, as a node, next to an authorization for everything
+    METHODS variable_everywhere FOR TESTING.
+    "! a variable on what the provider does not have does not matter, on key figures and navigation attributes it does
+    METHODS variable_of_other_object FOR TESTING.
+    "! a variable on a special characteristic: refused, unless the fixed lines rule the authorization out
+    METHODS variable_of_special FOR TESTING.
     METHODS links_and_intervals FOR TESTING.
     METHODS ranges FOR TESTING.
     METHODS members_only FOR TESTING.
@@ -71,6 +77,13 @@ CLASS ltc_bw_auth DEFINITION FINAL FOR TESTING RISK LEVEL HARMLESS DURATION SHOR
                 type          TYPE csequence DEFAULT '1'
                 level         TYPE i DEFAULT 0
       RETURNING VALUE(result) TYPE zzxxmla1_cl_bw_auth=>ty_hierarchy_line.
+    "! the refusal reason of a user with everything in ZA and the lines in ZB, which has the special lines but those
+    "! of the InfoObject without; initial if allowed
+    METHODS reason_with
+      IMPORTING !values       TYPE zzxxmla1_cl_bw_auth=>ty_value_lines OPTIONAL
+                hierarchies   TYPE zzxxmla1_cl_bw_auth=>ty_hierarchy_lines OPTIONAL
+                without       TYPE rsiobjnm OPTIONAL
+      RETURNING VALUE(result) TYPE string.
     "! ZCLDIAG CP * in ZA
     METHODS all_diagnoses
       IMPORTING auth          TYPE rsauth DEFAULT 'ZA'
@@ -551,6 +564,89 @@ CLASS ltc_bw_auth IMPLEMENTATION.
                   msg = `a variable of another provider` ).
     assert_check( region = region selection = total( ) status = zzxxmla1_cl_bw_auth=>c_status-allowed
                   msg = `no variable` ).
+  ENDMETHOD.
+
+  METHOD reason_with.
+    DATA(lines) = VALUE zzxxmla1_cl_bw_auth=>ty_lines(
+      provider        = `ZCLVISITA`
+      today           = '20261024'
+      characteristics = VALUE #( ( c_diag ) ( c_doc ) )
+      specials        = VALUE #( ( '0TCAACTVT' ) ( '0TCAIPROV' ) ( '0TCAVALID' ) )
+      auths           = VALUE #( ( 'ZA' ) ( 'ZB' ) )
+      values          = values
+      hierarchies     = hierarchies ).
+    APPEND value_line( option = 'CP' low = `*` ) TO lines-values.
+    APPEND all_diagnoses( ) TO lines-values.
+    LOOP AT lines-auths INTO DATA(auth).
+      LOOP AT lines-specials INTO DATA(special).
+        IF auth = 'ZA' OR special <> without.
+          APPEND value_line( auth = auth iobjnm = special option = 'CP' low = `*` ) TO lines-values.
+        ENDIF.
+      ENDLOOP.
+    ENDLOOP.
+    result = condense( zzxxmla1_cl_bw_auth=>create( lines )->check( total( ) )-reason ).
+  ENDMETHOD.
+
+  METHOD variable_everywhere.
+    cl_abap_unit_assert=>assert_initial( act = reason_with( ) msg = `ZA allows everything` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = reason_with( values = VALUE #( ( value_line( auth = 'ZB' low = `$ZVAR` ) ) ) )
+      exp = `VARIABLE` msg = `low` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = reason_with( values = VALUE #( ( value_line( auth = 'ZB' option = 'BT' low = `001` high = `$ZVAR` ) ) ) )
+      exp = `VARIABLE` msg = `high` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = reason_with( hierarchies = VALUE #( ( hierarchy_line( auth = 'ZB' node = `$ZNODE` ) ) ) )
+      exp = `VARIABLE` msg = `node` ).
+  ENDMETHOD.
+
+  METHOD variable_of_other_object.
+    cl_abap_unit_assert=>assert_initial(
+      act = reason_with( values = VALUE #( ( value_line( auth = 'ZB' iobjnm = '0COSTCENTER' low = `$ZVAR` ) ) ) )
+      msg = `a value of a characteristic the provider does not have` ).
+    cl_abap_unit_assert=>assert_initial(
+      act = reason_with( hierarchies = VALUE #( ( hierarchy_line( auth = 'ZB' iobjnm = '0COSTCENTER'
+                                                                  node = `$ZNODE` ) ) ) )
+      msg = `a node of a characteristic the provider does not have` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = reason_with( values = VALUE #( ( value_line( auth = 'ZB' iobjnm = '0TCAKYFNM' low = `$ZVAR` ) ) ) )
+      exp = `VARIABLE` msg = `key figures` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = reason_with( values = VALUE #( ( value_line( auth = 'ZB' iobjnm = 'ZCLDOC__ZCLSPEC' low = `$ZVAR` ) ) ) )
+      exp = `VARIABLE` msg = `a navigation attribute` ).
+  ENDMETHOD.
+
+  METHOD variable_of_special.
+    DATA(variable) = value_line( auth = 'ZB' iobjnm = '0TCAVALID' low = `$ZVAR` ).
+    DATA(excluded) = variable.
+    excluded-sign = 'E'.
+    DATA(all) = value_line( auth = 'ZB' iobjnm = '0TCAVALID' option = 'CP' low = `*` ).
+    DATA(today) = value_line( auth = 'ZB' iobjnm = '0TCAVALID' low = `20261024` ).
+    today-sign = 'E'.
+    DATA(past) = value_line( auth = 'ZB' iobjnm = '0TCAVALID' low = `20200101` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = reason_with( without = '0TCAVALID' values = VALUE #( ( variable ) ) )
+      exp = `VARIABLE` msg = `including` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = reason_with( without = '0TCAVALID' values = VALUE #( ( all ) ( excluded ) ) )
+      exp = `VARIABLE` msg = `excluding` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = reason_with( without     = '0TCAIPROV'
+                         hierarchies = VALUE #( ( hierarchy_line( auth = 'ZB' iobjnm = '0TCAIPROV'
+                                                                  node = `$ZNODE` ) ) ) )
+      exp = `VARIABLE` msg = `node` ).
+    " ruled out by the fixed lines, whatever the variable's value
+    cl_abap_unit_assert=>assert_initial(
+      act = reason_with( without = '0TCAVALID' values = VALUE #( ( variable ) ( today ) ) )
+      msg = `today excluded` ).
+    cl_abap_unit_assert=>assert_initial(
+      act = reason_with( without = '0TCAVALID' values = VALUE #( ( past ) ( excluded ) ) )
+      msg = `today not included` ).
+    cl_abap_unit_assert=>assert_initial(
+      act = reason_with( without = '0TCAIPROV'
+                         values  = VALUE #( ( variable )
+                                            ( value_line( auth = 'ZB' iobjnm = '0TCAIPROV' low = `ZOTHER` ) ) ) )
+      msg = `another provider` ).
   ENDMETHOD.
 
   METHOD links_and_intervals.

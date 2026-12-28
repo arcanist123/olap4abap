@@ -230,6 +230,10 @@ Decisions taken by the project owner on 2026-10-02, with reasons.
   - **Variables are not supported** (decided with the user 2026-10-23): olap4abap does not fill them (`$` values,
     filled by a customer exit at query time). A user with an authorisation with a variable that applies to the
     query's provider is not authorised: the query is a fault (no authorisation), whatever else the user has.
+    Narrowed with the user 2026-12-28: a variable counts only on an authorisation-relevant characteristic of the
+    provider, so one on a characteristic the provider does not have refuses nothing. It still counts on `0TCAKYFNM`
+    and on any navigation attribute until their own refusals (below) are built. A variable on `0TCAIPROV`,
+    `0TCAACTVT` or `0TCAVALID` counts too, unless the fixed values of these rule the authorisation out.
   - **At most 63 relevant authorisations per user and provider** (decided with the user 2026-11-12): the check of a
     cartesian product numbers the user's authorisations and keeps per requested member a bit mask of those that
     admit it in one `BIGINT` (`next-steps.md`, The check for other callers). Only the authorisations relevant to the

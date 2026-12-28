@@ -41,6 +41,8 @@ CLASS ltc_bw_auth_check DEFINITION FINAL FOR TESTING RISK LEVEL HARMLESS DURATIO
     METHODS internal_members FOR TESTING.
     "! a characteristic not asked, a kind not known, a node without hierarchy: errors
     METHODS request_errors FOR TESTING.
+    "! an applying authorization with a variable: the request is refused with BW's reason
+    METHODS variable FOR TESTING.
 
     METHODS value
       IMPORTING iobjnm        TYPE rsiobjnm
@@ -287,6 +289,20 @@ CLASS ltc_bw_auth_check IMPLEMENTATION.
       ( characteristic = c_doc kind = 'V' value = `001` ) ( characteristic = c_diag kind = 'A' )
       ( characteristic = '0CALMONTH' kind = 'V' value = `199701` ) ) ) ).
     cl_abap_unit_assert=>assert_initial( answer ).
+  ENDMETHOD.
+
+  METHOD variable.
+    DATA(region) = zzxxmla1_cl_bw_auth=>create( VALUE #(
+      provider        = `ZCLVISITA`
+      characteristics = VALUE #( ( c_doc ) )
+      auths           = VALUE #( ( 'ZA' ) )
+      values          = VALUE #( ( auth = 'ZA' iobjnm = c_doc sign = 'I' option = 'EQ' low = `$ZVAR` ) ) ) ).
+    DATA(check) = NEW zzxxmla1_cl_bw_auth_check( ).
+    check->sql = zzxxmla1_cl_bw_auth_sql=>create( region = region profile = VALUE #( ) ).
+    " no member: the refusal is the provider's, and nothing is looked up in BW
+    DATA(answer) = check->zzxxmla1_if_bw_auth_check~check( VALUE #( ) ).
+    cl_abap_unit_assert=>assert_equals( act = answer-status exp = zzxxmla1_if_bw_auth_check=>c_status-no_auth ).
+    cl_abap_unit_assert=>assert_equals( act = answer-reason exp = 'VARIABLE' ).
   ENDMETHOD.
 
 ENDCLASS.

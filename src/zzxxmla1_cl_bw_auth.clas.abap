@@ -24,7 +24,8 @@
 "! does not have shows no node (BW does not list the hierarchy). By validity (TCTACOMPM): 1 whatever the line's date,
 "! 0 up to the line's date, after it the line authorizes its values but shows no node (expired). An applying
 "! authorization with a variable ($) or a line of another validity (2 name only, 3 all hierarchies) makes the user not
-"! authorized: olap4abap fills no variables and matches hierarchies by name and version.
+"! authorized: olap4abap fills no variables and matches hierarchies by name and version. A variable counts on what the
+"! provider has (variable_counts), and on a special characteristic unless the fixed lines rule the authorization out.
 "! read( ) reads it from BW (RSECVAL_STRING, RSECHIE_STRING, the user's S_RS_AUTH and RSECUSERAUTH, RSHIEDIR and the
 "! hierarchy tables); create( ) builds it from given lines, for the unit tests. Read without expanding the hierarchy
 "! lines (expand false), it reads no slice and gives the check in HANA (ZZXXMLA1_CL_BW_AUTH_SQL) its profile: the
@@ -299,6 +300,7 @@ CLASS zzxxmla1_cl_bw_auth DEFINITION
                  activity TYPE rsiobjnm VALUE '0TCAACTVT',
                  validity TYPE rsiobjnm VALUE '0TCAVALID',
                END OF c_special.
+    CONSTANTS c_key_figures TYPE rsiobjnm VALUE '0TCAKYFNM'.
 
     DATA provider TYPE string.
     DATA characteristics TYPE ty_characteristics.
@@ -342,6 +344,13 @@ CLASS zzxxmla1_cl_bw_auth DEFINITION
     CLASS-METHODS normalized
       IMPORTING !value        TYPE csequence
       RETURNING VALUE(result) TYPE string.
+    "! Whether a variable on the InfoObject makes the user not authorized: on an authorization-relevant characteristic
+    "! of the provider. Also on the key figures and on any navigation attribute (<characteristic>__<attribute>): no
+    "! check of these exists yet (docs/mvp-scope.md, Authorisation decision), so nothing else would refuse them.
+    CLASS-METHODS variable_counts
+      IMPORTING iobjnm          TYPE rsiobjnm
+                characteristics TYPE ty_characteristics
+      RETURNING VALUE(result)   TYPE abap_bool.
     "! whether a line is a variable ($)
     CLASS-METHODS is_variable
       IMPORTING !value        TYPE csequence
@@ -572,13 +581,32 @@ CLASS zzxxmla1_cl_bw_auth IMPLEMENTATION.
 
       " the special characteristics: the provider, display, valid today
       DATA(applies) = abap_true.
+      DATA(undecided) = abap_false.
       LOOP AT lines-specials INTO DATA(special).
         DATA(admitted) = SWITCH string( special
                                         WHEN c_special-provider THEN lines-provider
                                         WHEN c_special-activity THEN c_display
                                         ELSE |{ lines-today }| ).
-        DATA(ranges) = VALUE ty_ranges( FOR v IN values WHERE ( iobjnm = special )
-                                        ( sign = v-sign option = v-option low = v-low high = v-high ) ).
+        " a variable can have any value: an including one may admit, an excluding one need not exclude; only the fixed
+        " lines rule the authorization out
+        DATA(ranges) = VALUE ty_ranges( ).
+        LOOP AT values INTO DATA(special_line) WHERE iobjnm = special.
+          IF is_variable( special_line-low ) = abap_false AND is_variable( special_line-high ) = abap_false.
+            APPEND VALUE #( sign   = special_line-sign
+                            option = special_line-option
+                            low    = special_line-low
+                            high   = special_line-high ) TO ranges.
+          ELSE.
+            undecided = abap_true.
+            IF special_line-sign = 'I'.
+              APPEND VALUE #( sign = 'I' option = 'CP' low = `*` ) TO ranges.
+            ENDIF.
+          ENDIF.
+        ENDLOOP.
+        LOOP AT hierarchies TRANSPORTING NO FIELDS WHERE iobjnm = special AND node CP '$*'.
+          undecided = abap_true.
+          APPEND VALUE #( sign = 'I' option = 'CP' low = `*` ) TO ranges.
+        ENDLOOP.
         IF ranges IS INITIAL OR in_ranges( value = admitted ranges = ranges ) = abap_false.
           applies = abap_false.
           EXIT.
@@ -589,13 +617,20 @@ CLASS zzxxmla1_cl_bw_auth IMPLEMENTATION.
       ENDIF.
 
       " an applying authorization with a variable: not authorized at all
-      LOOP AT values TRANSPORTING NO FIELDS
-           WHERE iobjnm <> c_special-provider AND iobjnm <> c_special-activity AND iobjnm <> c_special-validity
-             AND ( low CP '$*' OR high CP '$*' ).
+      IF undecided = abap_true.
         result->variable = abap_true.
+      ENDIF.
+      LOOP AT values INTO DATA(variable_line) WHERE low CP '$*' OR high CP '$*'.
+        IF variable_counts( iobjnm          = variable_line-iobjnm
+                            characteristics = lines-characteristics ) = abap_true.
+          result->variable = abap_true.
+        ENDIF.
       ENDLOOP.
-      LOOP AT hierarchies TRANSPORTING NO FIELDS WHERE node CP '$*'.
-        result->variable = abap_true.
+      LOOP AT hierarchies INTO DATA(variable_node) WHERE node CP '$*'.
+        IF variable_counts( iobjnm          = variable_node-iobjnm
+                            characteristics = lines-characteristics ) = abap_true.
+          result->variable = abap_true.
+        ENDIF.
       ENDLOOP.
       " a line of validity 2 (name only) or 3 (all hierarchies): not authorized at all
       LOOP AT hierarchies TRANSPORTING NO FIELDS WHERE validity <> space AND validity <> '0' AND validity <> '1'.
@@ -822,6 +857,12 @@ CLASS zzxxmla1_cl_bw_auth IMPLEMENTATION.
 
   METHOD normalized.
     result = COND #( WHEN value = `#` THEN `` ELSE value ).
+  ENDMETHOD.
+
+  METHOD variable_counts.
+    result = xsdbool( line_exists( characteristics[ table_line = iobjnm ] )
+                      OR iobjnm = c_key_figures
+                      OR iobjnm CS '__' ).
   ENDMETHOD.
 
   METHOD is_variable.

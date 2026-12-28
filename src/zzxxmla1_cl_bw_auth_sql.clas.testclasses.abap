@@ -42,6 +42,8 @@ CLASS ltc_bw_auth_sql DEFINITION FINAL FOR TESTING RISK LEVEL HARMLESS DURATION 
     "! bound rows as one JSON parameter keyed by the columns' names: numbers as numbers, strings escaped; the
     "! statement's text the same for any number of rows, none included
     METHODS values_as_json FOR TESTING.
+    "! an applying authorization with a variable: every selection refused without a statement, no hierarchy visible
+    METHODS variable FOR TESTING.
 
     METHODS profile
       RETURNING VALUE(result) TYPE zzxxmla1_cl_bw_auth_sql=>ty_profile.
@@ -323,6 +325,19 @@ CLASS ltc_bw_auth_sql IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals( act = none exp = one ).
     cl_abap_unit_assert=>assert_char_cp( act = CAST string( params[ 2 ] )->* exp = `*{"M":3,"MEMBER_KEY":""}]` ).
     cl_abap_unit_assert=>assert_equals( act = CAST string( params[ 3 ] )->* exp = `[]` ).
+  ENDMETHOD.
+
+  METHOD variable.
+    DATA(region) = zzxxmla1_cl_bw_auth=>create( VALUE #(
+      provider        = `ZCLVISITA`
+      characteristics = VALUE #( ( c_doc ) )
+      auths           = VALUE #( ( 'ZA' ) )
+      values          = VALUE #( ( auth = 'ZA' iobjnm = c_doc sign = 'I' option = 'EQ' low = `$ZVAR` ) ) ) ).
+    DATA(check) = zzxxmla1_cl_bw_auth_sql=>create( region = region profile = profile( ) ).
+    DATA(answer) = check->check( VALUE #( ( VALUE #( ( value( `001` ) ) ) ) ) ).
+    cl_abap_unit_assert=>assert_equals( act = answer-status exp = zzxxmla1_cl_bw_auth=>c_status-no_auth ).
+    cl_abap_unit_assert=>assert_equals( act = answer-reason exp = zzxxmla1_cl_bw_auth=>c_reason-variable ).
+    cl_abap_unit_assert=>assert_initial( check->visibles( ) ).
   ENDMETHOD.
 
 ENDCLASS.
