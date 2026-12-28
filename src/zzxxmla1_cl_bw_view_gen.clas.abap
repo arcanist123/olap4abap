@@ -15,6 +15,9 @@
 "! whose attribute tables have only the initial row):
 "! - the time-independent attributes (/BI0/P..., OBJVERS 'A') and the time-dependent ones (/BI0/Q..., OBJVERS 'A',
 "!   valid on the key date 9999-12-31), joined on all their key fields;
+"!   with time-dependent attributes or texts also a view of all their time slices next to it (ZZXXMLA1W, the same
+"!   digits; slices_layout), each such table's validity as VF_<alias> and VT_<alias>, which a query at another key
+"!   date reads instead (slices_source, ZZXXMLA1_CL_MODEL);
 "! - the texts of the characteristic and of every attribute that is a characteristic with texts (/BI0/T...), in
 "!   language EN, valid on 9999-12-31, coalesce( text, '' ) so that a value without text has a blank text, not its
 "!   key (docs/next-steps.md, Now: texts and captions). A text
@@ -327,6 +330,24 @@ CLASS zzxxmla1_cl_bw_view_gen DEFINITION
       IMPORTING metadata      TYPE ty_metadata
                 selection     TYPE ty_t_selection OPTIONAL
       RETURNING VALUE(result) TYPE ty_layout.
+    "! The view of all time slices of a characteristic's view: the view's columns with the time-dependent tables
+    "! joined without key date and their validity as VF_<alias> and VT_<alias>; initial for a view without
+    "! time-dependent table. Reads nothing.
+    CLASS-METHODS slices_layout
+      IMPORTING layout        TYPE ty_layout
+      RETURNING VALUE(result) TYPE ty_layout.
+    "! The name of the time slices view of a generated view (ZZXXMLA1V0000012 -> ZZXXMLA1W0000012), initial for
+    "! another table; whether it exists is not checked.
+    CLASS-METHODS slices_view_of
+      IMPORTING view_name     TYPE csequence
+      RETURNING VALUE(result) TYPE string.
+    "! A derived table (without alias) of a generated view's rows at a key date: its time slices view with the
+    "! rows whose time-dependent tables are all valid at the date (or have no row), the view's columns and the
+    "! validity columns; initial at 9999-12-31 (the view itself) and for a table without such a view.
+    CLASS-METHODS slices_source
+      IMPORTING table         TYPE csequence
+                key_date      TYPE d
+      RETURNING VALUE(result) TYPE string.
     "! Creates or updates the view of one characteristic for a cube's selection and activates it.
     METHODS generate
       IMPORTING characteristic TYPE rsiobjnm
@@ -433,6 +454,19 @@ CLASS zzxxmla1_cl_bw_view_gen DEFINITION
   PROTECTED SECTION.
   PRIVATE SECTION.
     CONSTANTS c_view_prefix TYPE string VALUE `ZZXXMLA1V`.
+    "! the view of all time slices next to a view: its prefix, the same digits (slices_view_of)
+    CONSTANTS c_slices_view_prefix TYPE string VALUE `ZZXXMLA1W`.
+    CONSTANTS c_slices_ddl_prefix TYPE string VALUE `ZZXXMLA1_W`.
+    "! the validity columns of a time-dependent table in the time slices view: VF_<alias>, VT_<alias>
+    CONSTANTS c_valid_from_prefix TYPE string VALUE `VF_`.
+    CONSTANTS c_valid_to_prefix TYPE string VALUE `VT_`.
+    "! per time slices view the aliases of its validity columns, read once (slices_source)
+    TYPES:
+      BEGIN OF ty_slices_columns,
+        table   TYPE string,
+        aliases TYPE string_table,
+      END OF ty_slices_columns.
+    CLASS-DATA slices_columns TYPE HASHED TABLE OF ty_slices_columns WITH UNIQUE KEY table.
     CONSTANTS c_ddl_prefix TYPE string VALUE `ZZXXMLA1_C`.
     CONSTANTS c_placeholder_prefix TYPE string VALUE `ZZXXMLA1_C_`.
     CONSTANTS c_fact_placeholder_prefix TYPE string VALUE `ZZXXMLA1_F_`.
@@ -451,6 +485,17 @@ CLASS zzxxmla1_cl_bw_view_gen DEFINITION
     "! the numbers handed out in this run, not yet in the DDIC
     DATA used_numbers TYPE STANDARD TABLE OF i WITH EMPTY KEY.
 
+    "! Creates, updates or deletes the time slices view of a generated view (slices_layout).
+    METHODS generate_slices
+      IMPORTING characteristic TYPE rsiobjnm
+                view           TYPE ty_view
+                layout         TYPE ty_layout
+                description    TYPE csequence
+      RAISING   cx_dd_ddl_exception.
+    "! Deletes a DDL source and the one of its time slices view, if there is one.
+    METHODS delete_ddl
+      IMPORTING ddl_name TYPE csequence
+      RAISING   cx_dd_ddl_exception.
     METHODS ddl_handler
       RETURNING VALUE(result) TYPE REF TO if_dd_ddl_handler.
     "! The DDL source of the view of a database view: ZZXXMLA1_C and the view's number.
@@ -655,6 +700,132 @@ CLASS zzxxmla1_cl_bw_view_gen IMPLEMENTATION.
           view        = result
           description = text
           source      = ddl_source( characteristic = characteristic view_name = result-view_name layout = layout ) ).
+    generate_slices( characteristic = characteristic view = result layout = layout description = text ).
+  ENDMETHOD.
+
+  METHOD generate_slices.
+    DATA(view_name) = slices_view_of( view-view_name ).
+    IF view_name IS INITIAL.
+      RETURN.
+    ENDIF.
+    DATA(digits) = substring( val = view_name off = strlen( c_slices_view_prefix ) ).
+    DATA(ddl) = CONV ddlname( c_slices_ddl_prefix && digits ).
+    DATA(slices) = slices_layout( layout ).
+    IF slices-columns IS INITIAL.
+      SELECT SINGLE ddlname FROM ddddlsrc WHERE ddlname = @ddl INTO @DATA(found).
+      IF sy-subrc = 0.
+        ddl_handler( )->delete( found ).
+      ENDIF.
+      RETURN.
+    ENDIF.
+    DATA(source) = replace( val  = ddl_source( characteristic = characteristic
+                                               view_name      = CONV #( view_name )
+                                               layout         = slices )
+                            sub  = |define view { ddl_name( CONV #( view_name ) ) }|
+                            with = |define view { ddl }| ).
+    DATA(text) = |{ description } (time slices)|.
+    IF strlen( text ) > 60.
+      text = substring( val = text len = 60 ).
+    ENDIF.
+    ddl_handler( )->save( name         = ddl
+                          put_state    = 'N'
+                          ddddlsrcv_wa = VALUE #( ddlname    = ddl
+                                                  ddlanguage = sy-langu
+                                                  ddtext     = text
+                                                  source     = source ) ).
+    cl_dd_ddl_handler=>if_dd_ddl_handler~write_tadir( objectname = ddl
+                                                      devclass   = package
+                                                      prid       = -1 ).
+    ddl_handler( )->activate( ddl ).
+  ENDMETHOD.
+
+  METHOD slices_layout.
+    DATA validity TYPE ty_t_view_column.
+    LOOP AT layout-joins INTO DATA(join).
+      DATA(dated) = |{ join-alias }.dateto = '{ c_key_date }'|.
+      IF line_exists( join-conditions[ table_line = dated ] ).
+        DELETE join-conditions WHERE table_line = dated.
+        APPEND VALUE #( name       = |{ c_valid_from_prefix }{ to_upper( join-alias ) }|
+                        expression = |{ join-alias }.datefrom|
+                        datatype   = `DATS`
+                        length     = 8 ) TO validity.
+        APPEND VALUE #( name       = |{ c_valid_to_prefix }{ to_upper( join-alias ) }|
+                        expression = |{ join-alias }.dateto|
+                        datatype   = `DATS`
+                        length     = 8 ) TO validity.
+      ENDIF.
+      APPEND join TO result-joins.
+    ENDLOOP.
+    IF validity IS INITIAL.
+      CLEAR result.
+      RETURN.
+    ENDIF.
+    result-tables = layout-tables.
+    result-columns = layout-columns.
+    APPEND LINES OF validity TO result-columns.
+    result-filters = layout-filters.
+    result-selection = layout-selection.
+    result-notes = layout-notes.
+  ENDMETHOD.
+
+  METHOD slices_view_of.
+    DATA(length) = strlen( c_view_prefix ).
+    IF strlen( view_name ) = length + 7.
+      IF substring( val = view_name len = length ) = c_view_prefix
+         AND substring( val = view_name off = length ) CO `0123456789`.
+        result = c_slices_view_prefix && substring( val = view_name off = length ).
+      ENDIF.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD slices_source.
+    IF key_date = c_key_date OR key_date IS INITIAL.
+      RETURN.
+    ENDIF.
+    DATA(view_name) = slices_view_of( to_upper( table ) ).
+    IF view_name IS INITIAL.
+      RETURN.
+    ENDIF.
+    READ TABLE slices_columns INTO DATA(known) WITH TABLE KEY table = view_name.
+    IF sy-subrc <> 0.
+      known-table = view_name.
+      DATA(name) = CONV viewname( view_name ).
+      DATA(pattern) = |{ c_valid_from_prefix }%|.
+      SELECT viewfield FROM dd27s
+        WHERE viewname = @name AND as4local = 'A' AND viewfield LIKE @pattern
+        ORDER BY viewfield ASCENDING
+        INTO TABLE @DATA(fields).
+      LOOP AT fields INTO DATA(field).
+        APPEND substring( val = field-viewfield off = strlen( c_valid_from_prefix ) ) TO known-aliases.
+      ENDLOOP.
+      INSERT known INTO TABLE slices_columns.
+    ENDIF.
+    IF known-aliases IS INITIAL.
+      RETURN.
+    ENDIF.
+    DATA(date) = zzxxmla1_cl_sql=>literal( CONV string( key_date ) ).
+    DATA conditions TYPE string_table.
+    LOOP AT known-aliases INTO DATA(alias).
+      DATA(valid_from) = zzxxmla1_cl_sql=>quote( |{ c_valid_from_prefix }{ alias }| ).
+      DATA(valid_to) = zzxxmla1_cl_sql=>quote( |{ c_valid_to_prefix }{ alias }| ).
+      APPEND |( { valid_from } IS NULL OR ( { valid_from } <= { date } AND { valid_to } >= { date } ) )| TO conditions.
+    ENDLOOP.
+    result = |( SELECT * FROM { zzxxmla1_cl_sql=>quote( view_name ) } | &&
+             |WHERE { concat_lines_of( table = conditions sep = ` AND ` ) } )|.
+  ENDMETHOD.
+
+  METHOD delete_ddl.
+    ddl_handler( )->delete( CONV #( ddl_name ) ).
+    DATA(length) = strlen( c_ddl_prefix ).
+    IF strlen( ddl_name ) = length + 7.
+      IF substring( val = ddl_name len = length ) = c_ddl_prefix.
+        DATA(slices) = CONV ddlname( c_slices_ddl_prefix && substring( val = ddl_name off = length ) ).
+        SELECT SINGLE ddlname FROM ddddlsrc WHERE ddlname = @slices INTO @DATA(found).
+        IF sy-subrc = 0.
+          ddl_handler( )->delete( found ).
+        ENDIF.
+      ENDIF.
+    ENDIF.
   ENDMETHOD.
 
   METHOD numbered_names.
@@ -666,7 +837,7 @@ CLASS zzxxmla1_cl_bw_view_gen IMPLEMENTATION.
     result-view_name = view_name_for( existing ).
     result-ddl_name = ddl_name( result-view_name ).
     IF existing IS NOT INITIAL AND existing <> result-ddl_name.
-      ddl_handler( )->delete( existing ).
+      delete_ddl( existing ).
     ENDIF.
   ENDMETHOD.
 
@@ -705,14 +876,14 @@ CLASS zzxxmla1_cl_bw_view_gen IMPLEMENTATION.
     LOOP AT rows INTO DATA(row).
       SELECT SINGLE ddlname FROM ddddlsrc WHERE ddlname = @row-ddl_name INTO @DATA(found).
       IF sy-subrc = 0.
-        ddl_handler( )->delete( found ).
+        delete_ddl( found ).
         result = abap_true.
       ENDIF.
     ENDLOOP.
     DELETE FROM zzxxmla1_view WHERE kind = @kind AND object_name = @object.
     " a plain view of a run before the table, or a view whose row is lost: BW refuses to delete the characteristic
     LOOP AT ddls_of_object( kind = kind object_name = object_name ) INTO DATA(orphan).
-      ddl_handler( )->delete( CONV #( orphan ) ).
+      delete_ddl( orphan ).
       result = abap_true.
     ENDLOOP.
   ENDMETHOD.
@@ -761,7 +932,7 @@ CLASS zzxxmla1_cl_bw_view_gen IMPLEMENTATION.
       IF test = abap_false.
         SELECT SINGLE ddlname FROM ddddlsrc WHERE ddlname = @view-ddl_name INTO @DATA(found).
         IF sy-subrc = 0.
-          ddl_handler( )->delete( found ).
+          delete_ddl( found ).
         ENDIF.
         DELETE FROM zzxxmla1_view WHERE ddl_name = @view-ddl_name.
       ENDIF.
@@ -776,7 +947,7 @@ CLASS zzxxmla1_cl_bw_view_gen IMPLEMENTATION.
         CONTINUE.
       ENDIF.
       IF test = abap_false.
-        ddl_handler( )->delete( view-ddl_name ).
+        delete_ddl( view-ddl_name ).
       ENDIF.
       APPEND view TO result.
     ENDLOOP.
@@ -909,6 +1080,15 @@ CLASS zzxxmla1_cl_bw_view_gen IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD cube_fact_table.
+    " a standard InfoCube: the view of its flat facts (ZZXXMLA1_CL_BW_CLASSIC_CUBE), generated if missing
+    IF zzxxmla1_cl_bw_classic_cube=>is_classic( cube ) = abap_true.
+      TRY.
+          result = zzxxmla1_cl_bw_classic_cube=>flat_facts( cube = cube generate = abap_true ).
+        CATCH zzxxmla1_cx_bw_provider.
+          CLEAR result.
+      ENDTRY.
+      RETURN.
+    ENDIF.
     DATA fact_table TYPE rsd_s_cube-facttab.
     CALL FUNCTION 'RSD_FACTTAB_GET_FOR_CUBE'
       EXPORTING
