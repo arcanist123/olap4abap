@@ -33,7 +33,7 @@ olap4abap is that server, running inside the SAP system:
 
 ## Getting started
 
-1. Import `src/` into a package with [abapGit](https://abapgit.org) (or `scripts/sap-sync.sh push`, which uses sapcli).
+1. Import `src/` into a package with [abapGit](https://abapgit.org) (or `scripts/sap-sync.sh push`, which uses vsp).
 2. Create an ICF service whose handler is `ZZXXMLA1_MAIN_ENDPOINT`.
 3. Upload the data sources file and a schema (`scripts/sap-files.py`, see `docs/environment.md`, Catalogs), or build
    a schema for an InfoProvider in the schema builder under `<service>/schema`.

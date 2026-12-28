@@ -72,31 +72,36 @@ questions are for counsel):
 
 `scripts/sap-sync.sh ping|pull|push`. `pull` uses [vsp](https://github.com/oisee/vibing-steampunk) (`vsp export`),
 which serializes the package with the abapGit installed on the system, so `src/` holds exactly the files abapGit
-writes and an abapGit repository of the package shows no diffs; `ping` and `push` use
-[sapcli](https://github.com/jfilak/sapcli) (ADT based, no SAP GUI).
-Setup: copy `.env.sap.example` to `.env.sap` and fill it in (git-ignored; the ABAP trial's documented `developer`
-user works on the dev container). The password reaches vsp and sapcli through the `SAP_PASSWORD` environment variable;
-`pull` builds vsp's `SAP_URL` from `SAP_ASHOST`, `SAP_PORT` and `SAP_USE_SSL`.
+writes and an abapGit repository of the package shows no diffs; `push` uses it too (`vsp git import-zip`, the same
+abapGit's deserializer), and so does `ping`. The script takes the connection and the vsp binary from the MCP server
+`vsp` in `.mcp.json` (git-ignored); a `.env.sap`, if there is one, wins. The other scripts use
+[sapcli](https://github.com/jfilak/sapcli) (ADT based, no SAP GUI) and need `.env.sap` (`SAP_ASHOST`, `SAP_PORT`,
+`SAP_USE_SSL`, `SAP_SKIP_SSL_VALIDATION`, `SAP_CLIENT`, `SAP_USER`, `SAP_PASSWORD`; git-ignored; the ABAP trial's
+documented `developer` user works on the dev container). The password reaches vsp and sapcli through the `SAP_PASSWORD` environment variable;
+the script builds vsp's `SAP_URL` from `SAP_ASHOST`, `SAP_PORT` and `SAP_USE_SSL`.
 
-- `ping`: `package stat` of `$ZZXXMLA1` - tested, works.
+- `ping`: searches the package `$ZZXXMLA1` with vsp.
 - `pull`: `vsp export '$ZZXXMLA1'` into a temp dir, then replaces `src/` with the package's files. vsp puts them in
   `src/$zzxxmla1/` although its `.abapgit.xml` says `FOLDER_LOGIC FULL` from `/src/`, where the root package is the
   starting folder itself, so `pull` moves them up into `src/`; the repository's `.abapgit.xml` is not touched. All
   objects come with it, tables (`.tabl.xml`) too; vsp writes no `package.devc.xml`, and the repository has none.
   Generated objects in the package (CDS views) would be exported as well: the generators write them to `$TMP`.
-- System prerequisites of `pull` (installed on the A4H system 2026-10-15): abapGit's developer edition (global
+- System prerequisites of `pull` and `push` (installed on the A4H system 2026-10-15): abapGit's developer edition (global
   `ZCL_ABAPGIT_*` classes; the single program `ZABAPGIT_STANDALONE` in `$ABAPGIT` is not enough, it was used to pull
   the developer edition from GitHub) and vsp's `ZADT_VSP` (`InstallZADTVSP`, package `$ZADT_VSP`) with its APC/SICF
   setup. vsp v2.61.0's installer fails on `ZCL_VSP_GIT_SERVICE` (its description is longer than 60 characters).
-- `push`: `package create ... --record-changes --no-error-existing` (sapcli passes the `recordChanges` parameter the
-  ABAP FS tool lacks, so it may be able to create packages where ABAP FS cannot), then `checkin package` from a copy
-  of `src/` without the tables, to which it adds the `package.devc.xml` vsp does not export (sapcli's checkin refuses
-  a folder without one). Tested 2026-11-10: it imports and activates the package, once the tables the code uses exist
-  (`ZZXXMLA1_HIEDIR` and `ZZXXMLA1_HIETAB` were missing then and were created with sapcli as below). abapGit (an offline zip of `src/` and `.abapgit.xml`) imports everything, tables too.
+- `push`: zips `.abapgit.xml` and `src/` (LF line ends) and imports the zip with
+  `vsp git import-zip --package '$ZZXXMLA1' --overwrite`: abapGit deserializes and activates it in background job
+  `ZVSP_GIT_IMPORT`, tables included, and vsp reports the outcome (`vsp git import-status <job>` for a job that
+  outlasts the wait). It creates an offline abapGit repository for the package if there is none and refuses a package
+  with an online one. An object that is not in `src/` is kept. The whole import is refused if a table would lose
+  data or an object exists in another package. Needs a vsp with `git import-zip` (v2.59.0 or newer) and the
+  `ZADT_VSP` of that version on the system. Tested 2026-12-28 on the A4H system: it
+  creates and changes classes and tables, and an export afterwards equals `src/`, but for the flag
+  `WITH_UNIT_TESTS` of classes without a test include.
 - Not covered by `push`: the **ICF service `/zzxxmla1`** (create it in SICF with handler `ZZXXMLA1_MAIN_ENDPOINT` and
-  logon data, see below), **DDIC tables** (`ZZXXMLA1_FILE`,
-  `ZZXXMLA1_VIEW`, `ZZXXMLA1_TRACE`, `ZZXXMLA1_TRCUSR`, `ZZXXMLA1_DSCACHE`, `ZZXXMLA1_HIEDIR` and `ZZXXMLA1_HIETAB` are in `src/` as abapGit's `.tabl.xml`, pulled by vsp and left out by `push`: a new system gets
-  them from abapGit or SE11, a change is made in SE11 and pulled; the rows of `ZZXXMLA1_FILE`, the server's
+  logon data, see below), the **rows of the DDIC tables** (`ZZXXMLA1_FILE`,
+  `ZZXXMLA1_VIEW`, `ZZXXMLA1_TRACE`, `ZZXXMLA1_TRCUSR`, `ZZXXMLA1_DSCACHE`, `ZZXXMLA1_HIEDIR` and `ZZXXMLA1_HIETAB` are in `src/` as abapGit's `.tabl.xml`, pulled and pushed as definitions only; the rows of `ZZXXMLA1_FILE`, the server's
   files, are written by `scripts/sap-files.py`, those of `ZZXXMLA1_VIEW`, the generated views, by
   `ZZXXMLA1_CL_BW_VIEW_GEN`, those of the trace tables by `ZZXXMLA1_CL_TRACE`, those of the Discover cache by
   `ZZXXMLA1_CL_DISCOVER_CACHE`, those of the hierarchy copies' directory and registry by
