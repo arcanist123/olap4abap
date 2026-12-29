@@ -575,7 +575,10 @@ the provider and the profile's copies, after step 3 on the provider only.
 1. Done 2026-11-16: the bound rows of the check's derived tables (`q_m`, `q_p`, `q_f`, `q_h`, `q_t*`) are one JSON
    parameter each, read by `JSON_TABLE` (`ZZXXMLA1_CL_BW_AUTH_SQL=>values_sql`, HANA 2.0 SPS04 or later): the text
    no longer depends on the number of rows, and the plans are a fraction of their former size; every scenario of
-   every engine answers as before.
+   every engine answers as before. Fixed 2026-12-29: ADBC binds a string as a character value of at most 32,768 bytes
+   (16,384 characters, a request of about 140 members), the `CAST( ? AS NCLOB )` does not change that; a longer JSON
+   failed with "input length greater than bound variable". `ZZXXMLA1_CL_SQL=>bind` binds a longer string as a LOB
+   (`SET_PARAM`'s `IS_LOB`; unit test `long_parameter`).
 2. Built 2026-11-16 (decided with the user the same day): the selection per characteristic, checked by classes.
    The request is one member list per authorisation-relevant characteristic of the provider (`POS`): the members of
    every factor of it, its aggregate where the factors have none; a member the query only names (the node of a

@@ -123,6 +123,14 @@ CLASS zzxxmla1_cl_sql DEFINITION
   PROTECTED SECTION.
   PRIVATE SECTION.
     CONSTANTS c_ase_string_length TYPE i VALUE 1333.
+    "! The longest string ADBC binds as a character value: 32,768 bytes, two per character. A longer one is a database
+    "! error ("input length greater than bound variable") unless it is bound as a LOB.
+    CONSTANTS c_max_bound_length TYPE i VALUE 16384.
+    "! Binds the values to the parameters of a statement in their order, a string longer than c_max_bound_length as a
+    "! LOB (the statement casts such a parameter to NCLOB: the JSON of ZZXXMLA1_CL_BW_AUTH_SQL).
+    CLASS-METHODS bind
+      IMPORTING !statement TYPE REF TO cl_sql_statement
+                !params    TYPE ty_t_param.
     "! The statement as statement_log keeps it: with the bound values after it (/* ? = -2, 5 */).
     CLASS-METHODS logged_text
       IMPORTING !sql          TYPE string
@@ -170,9 +178,7 @@ CLASS zzxxmla1_cl_sql IMPLEMENTATION.
     GET RUN TIME FIELD DATA(started).
     TRY.
         DATA(statement) = NEW cl_sql_statement( ).
-        LOOP AT params INTO DATA(param).
-          statement->set_param( param ).
-        ENDLOOP.
+        bind( statement = statement params = params ).
         DATA(result_set) = statement->execute_query( sql ).
         result_set->set_param_table( rows ).
         result_set->next_package( ).
@@ -194,9 +200,7 @@ CLASS zzxxmla1_cl_sql IMPLEMENTATION.
     GET RUN TIME FIELD DATA(started).
     TRY.
         DATA(statement) = NEW cl_sql_statement( ).
-        LOOP AT params INTO DATA(param).
-          statement->set_param( param ).
-        ENDLOOP.
+        bind( statement = statement params = params ).
         result = statement->execute_update( sql ).
       CATCH cx_sql_exception INTO DATA(error).
         GET RUN TIME FIELD DATA(failed).
@@ -209,6 +213,18 @@ CLASS zzxxmla1_cl_sql IMPLEMENTATION.
     ENDTRY.
     GET RUN TIME FIELD DATA(stopped).
     record( sql = sql params = params rows = result time = stopped - started ).
+  ENDMETHOD.
+
+  METHOD bind.
+    LOOP AT params INTO DATA(param).
+      ASSIGN param->* TO FIELD-SYMBOL(<value>).
+      DESCRIBE FIELD <value> TYPE DATA(kind).
+      DATA(lob) = abap_false.
+      IF kind = cl_abap_typedescr=>typekind_string.
+        lob = xsdbool( strlen( <value> ) > c_max_bound_length ).
+      ENDIF.
+      statement->set_param( data_ref = param is_lob = lob ).
+    ENDLOOP.
   ENDMETHOD.
 
   METHOD record.
